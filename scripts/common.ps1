@@ -14,10 +14,47 @@ $script:BidjieCursorKeys = @(
     "SizeAll"
 )
 
+function Test-CustomCursorPackPath {
+    param([string]$PathValue)
+    if ([string]::IsNullOrEmpty($PathValue)) { return $false }
+    return ($PathValue -like "*\Bidjie\*") -or ($PathValue -like "*\Spermie\*") -or ($PathValue -like "*\CuteTestis\*")
+}
+
+function Get-WindowsDefaultCursorMap {
+    $winCursors = Join-Path $env:WINDIR "Cursors"
+    $candidates = @{
+        Arrow       = "aero_arrow.cur"
+        Hand        = "aero_link.cur"
+        Wait        = "aero_busy.ani"
+        AppStarting = "aero_working.ani"
+        IBeam       = ""
+        No          = "aero_unavail.cur"
+        Help        = "aero_helpsel.cur"
+        Crosshair   = ""
+        SizeNS      = "aero_ns.cur"
+        SizeWE      = "aero_ew.cur"
+        SizeNWSE    = "aero_nwse.cur"
+        SizeNESW    = "aero_nesw.cur"
+        SizeAll     = "aero_move.cur"
+    }
+    $result = @{}
+    foreach ($key in $script:BidjieCursorKeys) {
+        $f = $candidates[$key]
+        if (-not [string]::IsNullOrEmpty($f)) {
+            $full = Join-Path $winCursors $f
+            $result[$key] = if (Test-Path $full) { $full } else { "" }
+        } else {
+            $result[$key] = ""
+        }
+    }
+    return $result
+}
+
 function Set-BidjieWindowsCursorsAndSize {
     param(
         [hashtable]$CursorMap,
-        [int]$CursorSize
+        [int]$CursorSize,
+        [switch]$MarkWindowsDefault
     )
 
     $regPath = "HKCU:\Control Panel\Cursors"
@@ -29,6 +66,10 @@ function Set-BidjieWindowsCursorsAndSize {
         Set-ItemProperty -Path $regPath -Name $key -Value $val
     }
     Set-ItemProperty -Path $regPath -Name "CursorBaseSize" -Value $CursorSize -Type DWord
+    if ($MarkWindowsDefault) {
+        Set-ItemProperty -Path $regPath -Name "(default)" -Value "Windows Default"
+        Set-ItemProperty -Path $regPath -Name "Scheme Source" -Value 2 -Type DWord
+    }
 
     if (-not ("BidjieWin32Cursor" -as [type])) {
         Add-Type -TypeDefinition @"

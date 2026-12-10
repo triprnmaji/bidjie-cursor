@@ -29,23 +29,35 @@ if ($DryRun) {
     exit 0
 }
 
-$backup = @{}
+# Cek apakah backup sudah ada dan bebas dari path Bidjie/Spermie
+$needWriteBackup = $true
 if (Test-Path $backupPath) {
     $existing = Get-Content -Path $backupPath -Raw | ConvertFrom-Json
-    foreach ($prop in $existing.PSObject.Properties) {
-        $backup[$prop.Name] = $prop.Value
+    $poisoned = $false
+    foreach ($key in $script:BidjieCursorKeys) {
+        if ($null -eq $existing.PSObject.Properties[$key]) { $poisoned = $true; break }
+        if (Test-CustomCursorPackPath ([string]$existing.$key)) { $poisoned = $true; break }
     }
+    if (-not $poisoned) { $needWriteBackup = $false }
 }
 
-$dirtyBackup = $false
-foreach ($key in ($script:BidjieCursorKeys + @("CursorBaseSize"))) {
-    if (-not $backup.ContainsKey($key)) {
-        $backup[$key] = (Get-ItemProperty -Path $regPath -Name $key -ErrorAction SilentlyContinue).$key
-        $dirtyBackup = $true
+if ($needWriteBackup) {
+    $currentIsCustom = $false
+    $currentMap = @{}
+    foreach ($key in $script:BidjieCursorKeys) {
+        $v = [string](Get-ItemProperty -Path $regPath -Name $key -ErrorAction SilentlyContinue).$key
+        if (Test-CustomCursorPackPath $v) { $currentIsCustom = $true }
+        $currentMap[$key] = $v
     }
-}
-if ($dirtyBackup) {
-    $backup | ConvertTo-Json | Set-Content -Path $backupPath -Encoding UTF8
+    $curSize = (Get-ItemProperty -Path $regPath -Name "CursorBaseSize" -ErrorAction SilentlyContinue).CursorBaseSize
+    if ($currentIsCustom) {
+        $toSave = Get-WindowsDefaultCursorMap
+        $toSave["CursorBaseSize"] = 32
+    } else {
+        $toSave = $currentMap
+        $toSave["CursorBaseSize"] = if ($null -ne $curSize) { [int]$curSize } else { 32 }
+    }
+    $toSave | ConvertTo-Json | Set-Content -Path $backupPath -Encoding UTF8
 }
 
 Set-BidjieWindowsCursorsAndSize -CursorMap $cursorMap -CursorSize $CursorSize

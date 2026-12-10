@@ -299,14 +299,72 @@ namespace CuteCursorLauncher
             return assetsDir;
         }
 
+        private static bool IsCustomPackPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            return path.IndexOf(@"\Bidjie\", StringComparison.OrdinalIgnoreCase) >= 0
+                || path.IndexOf(@"\Spermie\", StringComparison.OrdinalIgnoreCase) >= 0
+                || path.IndexOf(@"\CuteTestis\", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        private static Dictionary<string, string> GetWindowsDefaultMap()
+        {
+            string winCursors = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                "Cursors");
+            var candidates = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "Arrow", "aero_arrow.cur" },
+                { "Hand", "aero_link.cur" },
+                { "Wait", "aero_busy.ani" },
+                { "AppStarting", "aero_working.ani" },
+                { "IBeam", "" },
+                { "No", "aero_unavail.cur" },
+                { "Help", "aero_helpsel.cur" },
+                { "Crosshair", "" },
+                { "SizeNS", "aero_ns.cur" },
+                { "SizeWE", "aero_ew.cur" },
+                { "SizeNWSE", "aero_nwse.cur" },
+                { "SizeNESW", "aero_nesw.cur" },
+                { "SizeAll", "aero_move.cur" }
+            };
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string k in CursorKeys)
+            {
+                string file;
+                if (candidates.TryGetValue(k, out file) && !string.IsNullOrEmpty(file))
+                {
+                    string full = Path.Combine(winCursors, file);
+                    result[k] = File.Exists(full) ? full : "";
+                }
+                else
+                {
+                    result[k] = "";
+                }
+            }
+            return result;
+        }
+
         public static void EnsureBackupSaved(AppConfig cfg)
         {
             string baseDir = GetAppDataDir(cfg);
             Directory.CreateDirectory(baseDir);
             string backupPath = Path.Combine(baseDir, "backup_cursors.txt");
-            if (File.Exists(backupPath)) return;
 
-            var lines = new List<string>();
+            // Jika backup sudah ada dan valid (bukan path Bidjie/Spermie), pertahankan
+            if (File.Exists(backupPath))
+            {
+                bool poisoned = false;
+                foreach (string line in File.ReadAllLines(backupPath, Encoding.UTF8))
+                {
+                    if (IsCustomPackPath(line)) { poisoned = true; break; }
+                }
+                if (!poisoned) return;
+            }
+
+            bool currentIsCustom = false;
+            var currentMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            int currentSize = 32;
             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Cursors", false))
             {
                 if (key != null)
@@ -314,12 +372,27 @@ namespace CuteCursorLauncher
                     foreach (string k in CursorKeys)
                     {
                         string val = key.GetValue(k) as string ?? "";
-                        lines.Add(k + "=" + val);
+                        if (IsCustomPackPath(val)) currentIsCustom = true;
+                        currentMap[k] = val;
                     }
                     object sz = key.GetValue("CursorBaseSize");
-                    lines.Add("CursorBaseSize=" + (sz != null ? sz.ToString() : "32"));
+                    int parsed;
+                    if (sz != null && int.TryParse(sz.ToString(), out parsed) && parsed >= 32 && parsed <= 128)
+                        currentSize = parsed;
                 }
             }
+
+            Dictionary<string, string> toSave = currentIsCustom ? GetWindowsDefaultMap() : currentMap;
+            int sizeToSave = currentIsCustom ? 32 : currentSize;
+
+            var lines = new List<string>();
+            foreach (string k in CursorKeys)
+            {
+                string v;
+                if (!toSave.TryGetValue(k, out v)) v = "";
+                lines.Add(k + "=" + v);
+            }
+            lines.Add("CursorBaseSize=" + sizeToSave);
             File.WriteAllLines(backupPath, lines.ToArray(), Encoding.UTF8);
         }
 
@@ -352,8 +425,10 @@ namespace CuteCursorLauncher
         public static void ResetToBackup(AppConfig cfg)
         {
             string backupPath = Path.Combine(GetAppDataDir(cfg), "backup_cursors.txt");
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var defaults = GetWindowsDefaultMap();
+            var map = new Dictionary<string, string>(defaults, StringComparer.OrdinalIgnoreCase);
             int restoreSize = 32;
+            bool poisoned = false;
 
             if (File.Exists(backupPath))
             {
@@ -369,11 +444,22 @@ namespace CuteCursorLauncher
                         if (int.TryParse(v.Trim(), out parsed) && parsed >= 32 && parsed <= 128)
                             restoreSize = parsed;
                     }
+                    else if (IsCustomPackPath(v))
+                    {
+                        poisoned = true;
+                    }
                     else
                     {
                         map[k] = v;
                     }
                 }
+            }
+
+            if (poisoned)
+            {
+                map = defaults;
+                restoreSize = 32;
+                try { File.Delete(backupPath); } catch { }
             }
 
             using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Control Panel\Cursors", true))
@@ -385,6 +471,8 @@ namespace CuteCursorLauncher
                     if (!map.TryGetValue(k, out v)) v = "";
                     key.SetValue(k, v, RegistryValueKind.String);
                 }
+                key.SetValue("", "Windows Default", RegistryValueKind.String);
+                key.SetValue("Scheme Source", 2, RegistryValueKind.DWord);
                 key.SetValue("CursorBaseSize", restoreSize, RegistryValueKind.DWord);
             }
 
@@ -1007,11 +1095,7 @@ namespace CuteCursorLauncher
                 Bounds = SR(382, 21, 32, 32),
                 CornerRadius = S(16),
             };
-            btnClose.Click += (s, e) =>
-            {
-                if (_overlay.Active) MinimizeToTray();
-                else CloseApp();
-            };
+            btnClose.Click += (s, e) => CloseApp();
 
             header.Controls.AddRange(new Control[] { title, sub, btnMin, btnClose });
             Controls.Add(header);
